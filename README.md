@@ -9,15 +9,14 @@ Processed data files included in this repository:
 - `Data/dlbcl_polarix.GSM.tsv` Gene sample matrix for DLBclass
 
 ## Code used for figures
-•	Figure 1A
+•	Figure 1A - 
 Data is provided `Data/dlbcl_polarix.GSM.tsv`. Metadata is provided in Extended Data Table 2 (Sample information).
 
-•	Figure 1B
+•	Figure 1B - 
 Code is `Code/Fig1.b_Alluvial_Cluster_COO.R`. Metadata information provided in Extended Data Table 2 (Sample information)
 
-•	Figure 1C
+•	Figure 1C - 
 Metadata information provided in Extended Data Table 2 (Sample information) and in Chapuy, B., Stewart, C., Dunford, A.J. et al. Molecular subtypes of diffuse large B cell lymphoma are associated with distinct pathogenic mechanisms and outcomes. Nat Med 24, 679–690 (2018). https://doi.org/10.1038/s41591-018-0016-8.
 
-•	Figure 2A-B-C
+•	Figure 2A-B-C - 
 Patient-related clinical trial data are accessible upon request to the POLARIX trial data access committee and cannot be redistributed.
-<img width="468" height="616" alt="image" src="https://github.com/user-attachments/assets/01c72884-075a-4487-8cd7-a7f9ce2e72ea" />
