@@ -4,6 +4,7 @@ import numpy as np
 import argparse
 from datetime import datetime
 import time
+import os
 # record start time
 start = time.time()
 
@@ -16,81 +17,113 @@ parser.add_argument('-i', '--id',
                     required=True, type=str)
 parser.add_argument('-s', '--sample_set',
                     help='Sample file listing all samples\' in cohort, even w/o SV event.',
-                    required=True, type=str)
+                    required=False, default="", type=str)                    
 parser.add_argument('-v', '--seg_file',
                     help='The seg file (CBS/IGV format) to find your samples\' CNV events.',
                     required=True, type=str)
 parser.add_argument('-x', '--cnv_blacklist_file',
                     help='CNV regions to exclude.',
-                    required=False, type=str, default='data_tables/CNV.hg19.bypos.111213.CR1_event_added.bed')
+                    required=False, type=str, default='../../data_tables/additional_gsm_inputs/CNV.hg19.bypos.111213.CR1_event_added.bed')
 parser.add_argument('-a', '--arm_significance_file',
                     help='CNV arm-level regions to include.',
-                    required=False, type=str, default='data_tables/DLBCL_broad_significance.18Aug2024.tsv')
+                    required=False, type=str, default='../../data_tables/additional_gsm_inputs/DLBCL_broad_significance.19Aug2024.tsv')
 parser.add_argument('-f', '--focal_file',
-                    help='CNV foca; regions to include.',
-                    required=False, type=str,default='data_tables/DLBCL_focal_peaks.18Aug2024.tsv')
+                    help='CNV focal regions to include.',
+                    required=False, type=str,default='../../data_tables/additional_gsm_inputs/DLBCL_focal_peaks.18Aug2024.tsv')
 parser.add_argument('-o', '--output_dir',
                     help='Output directory.',
                     required=False, type=str,default='./')
 parser.add_argument('-g','--genome_build',
                     help='Genome build: hg19, hg38.',
                     required=False, type=str, default='hg19')
-# parser.add_argument('-p','--threshold_adj_pct',
-#                     help='percentage by which to adjust all single & double amp and del thresholds (e.g. 0.1 makes single del threshold -0.11)',
-#                     required=False, type=float, default=0)
-
 
 args = parser.parse_args()
 
+# 1. check if output dir already exists, if not create it
+if not os.path.exists(args.output_dir):
+    os.makedirs(args.output_dir)
+    print('Output directory created:', args.output_dir)
+
+# 2. read in the seg file and check
 segs = pd.read_csv(args.seg_file, sep='\t')
-log2CR_field = segs.columns[-1]
-segs.rename(columns={"Start.bp":"Start", "End.bp":"End"},inplace=True)
+original_cols = segs.columns
+last_col = original_cols[-1]
+# - provide visual feedback of the last column
+print(f"Inspecting the detected value column (last column): '{last_col}'")
+print("First 3 values:")
+print(segs[last_col].head(3).to_string(index=False))
+print(f"Summary -> Min: {segs[last_col].min():.4f} | Max: {segs[last_col].max():.4f}")
+# - decide and convert if necessary
+if (segs[last_col] < 0).sum() == 0:
+    print('Conclusion: All values >= 0. Likely linear copy ratio. Converting to log2...')
+    segs[last_col] = np.log2(segs[last_col].replace(0, np.nan)) 
+else:
+    print('Conclusion: Contains negative values. Likely log2 copy ratio. Proceeding...')
 
-S = pd.read_csv(args.sample_set, sep='\t', index_col=0)
-sample_set = sorted(list(S.index))
+# 3. rename columns
+segs.rename(columns={
+    original_cols[0]: 'Sample',
+    original_cols[1]: 'Chromosome',
+    original_cols[2]: 'Start',
+    original_cols[3]: 'End',
+    last_col: 'Segment_Mean'
+}, inplace=True)
 
-single_amp_threshold = 0.11
-single_del_threshold = -0.11 # modified from -0.1
-print("single del threshold", single_del_threshold)
-double_amp_threshold = 0.99
-double_del_threshold = -0.99
+# 4. remove X and Y - seg2gsm file is for autosomes
+segs = segs.loc[~segs['Chromosome'].astype(str).isin(['X', 'Y', 'chrX', 'chrY', '23', '24'])].copy()
+
+# 5. check and subset to sample_set
+samples_in_segs = sorted(list(set(segs["Sample"].unique())))
+if len(args.sample_set)>0: 
+    S = pd.read_csv(args.sample_set, sep='\t', header=None,names=['samples']) #index_col=0)
+    sample_set = list(S['samples']) # .index)
+    # check for gaps in sample_set
+    missing_from_segs = [x for x in sample_set if x not in samples_in_segs] 
+    if missing_from_segs:
+        print(f"Warning: {len(missing_from_segs)} samples in your input sample_set were not found in the seg file. GSM will have gaps'")
+        print(f"Missing samples: {missing_from_segs}")
+else:
+    sample_set = samples_in_segs
+# - subset to sample_set 
+segs = segs.loc[segs['Sample'].isin(sample_set)].copy(deep=True) # reset_index()
+
+# 6. set thresholds and read in arm-level and focal-level regions
+single_amp_threshold = 0.1
+single_del_threshold = -0.1
+double_amp_threshold = 0.9
+double_del_threshold = -0.9
+# arm length fraction threshold of 2 corresponds to the 50% median 
 arm_length_fraction_threshold = 2
 
 AL = pd.read_csv(args.focal_file, sep='\t')
 arm_level_significance = pd.read_csv(args.arm_significance_file, sep='\t')
 
+# 7. convert coordinates and apply CNV blacklist
 if args.genome_build == 'hg19':
     segs.loc[:, 'gstart'] = mf.xhg19(segs['Chromosome'], segs['Start'])
     segs.loc[:, 'gend'] = mf.xhg19(segs['Chromosome'], segs['End'])
-else:
+elif args.genome_build == 'hg38':
     segs.loc[:, 'gstart'] = mf.xhg38(segs['Chromosome'], segs['Start'])
     segs.loc[:, 'gend'] = mf.xhg38(segs['Chromosome'], segs['End'])
+else:
+    print('Unsupported genome build. Please use hg19 or hg38.')
+    exit(1)
 
 segs.loc[:, 'length'] = segs['End'] - segs['Start']
 
 cnv_blacklist = pd.read_csv(args.cnv_blacklist_file, sep='\t')
 segs = mf.apply_cnv_blacklist(segs, cnv_blacklist, AL, arm_level_significance)
 
-old_seg_means = segs[log2CR_field].copy(deep=True)
-# samples in seg file:
-samples = sorted(segs['Sample'].unique())
-# check for gaps in sample_set
-if not (set(samples) == set(sample_set)):
-    print('Warning: sample in seg file not identical to input sample_set: GSM will have gaps')
-    sseg = set(samples)
-    ssegx = [x for x in sample_set if x not in sseg]
-    print(ssegx)
-
-segs['log_segment_mean'] = segs[log2CR_field].copy(deep=True)
-segs['Segment_Mean'] = np.power(2, (segs[log2CR_field] + 1)) - 2
-
+# 8. median center each sample's segments at log2CR and convert to linear scale
+#segs['log2CR'] = segs['Segment_Mean'].copy(deep=True)
 for samp in sorted(segs['Sample'].unique()):
     sampseg = segs.loc[segs['Sample'] == samp].copy(deep=True)
     sample_median = mf.calc_region_median(sampseg, min(arm_level_significance['x1']), max(arm_level_significance['x2']), 2)
-    segs.loc[segs['Sample'] == samp, log2CR_field] = segs.loc[segs['Sample'] == samp, log2CR_field] - sample_median
+    segs.loc[segs['Sample'] == samp, 'Segment_Mean'] = segs.loc[segs['Sample'] == samp, 'Segment_Mean'] - sample_median
 
-#segs['log_segment_mean'] = segs[log2CR_field].copy(deep=True)
-#segs['Segment_Mean'] = np.power(2, (segs[log2CR_field] + 1)) - 2
+segs['Segment_Mean'] = np.power(2, (segs['Segment_Mean'] + 1)) - 2
+
+# 9. identify and calculate arm-level events
 
 BA = arm_level_significance.loc[(arm_level_significance['significant_amplification'] == 1)] #&
 #                                (arm_level_significance['amplification_cohort'].str.contains('DLBCL'))]
@@ -98,14 +131,19 @@ BA = arm_level_significance.loc[(arm_level_significance['significant_amplificati
 BD = arm_level_significance.loc[(arm_level_significance['significant_deletion'] == 1)]  #&
 #                                (arm_level_significance['deletion_cohort'].str.contains('DLBCL'))]
 
+'''
+BA = arm_level_significance.loc[(arm_level_significance['significant_amplification'] == 1) &
+                                (arm_level_significance['amplification_cohort'].str.contains('DLBCL'))]
+
+BD = arm_level_significance.loc[(arm_level_significance['significant_deletion'] == 1) &
+                                (arm_level_significance['deletion_cohort'].str.contains('DLBCL'))]
+'''
 # Arm dels
 arm_del_df = pd.DataFrame(0, index=BD['arm'] + '.DEL', columns=sorted(sample_set)) #segs['Sample'].unique()))
 
 print('Arm DELs')
 for sample in arm_del_df.columns:
     for arm in BD['arm']:
-        if ((sample == 'DLBCL10925') | (sample == 'DLBCL11206') ) & (arm  == '6q'):
-            print(sample, arm)
 
         boundix = (BD['arm'] == arm)
         boundix = boundix[boundix].index
@@ -138,18 +176,12 @@ for sample in arm_del_df.columns:
         elif region_median < double_del_threshold:
             arm_del_df.loc[arm + '.DEL', sample] = 2
 
-
 # Arm amps
 arm_amp_df = pd.DataFrame(0, index=BA['arm'] + '.AMP', columns=sorted(sample_set)) #columns=sorted(segs['Sample'].unique()))
 
-# Use loops for now just to ensure code exact replication.
-# This is VERY slow, and should be vectorized.
 print('Arm AMPs')
 for sample in arm_amp_df.columns:
     for arm in BA['arm']:
-
-        if (sample == 'DLBCL10904') & (arm  == '6p'):
-            print(sample, arm)
             
         boundix = (BA['arm'] == arm)
         boundix = boundix[boundix].index
@@ -179,18 +211,20 @@ for sample in arm_amp_df.columns:
         elif region_median > double_amp_threshold:
             arm_amp_df.loc[arm + '.AMP', sample] = 2
 
+# 11. calculate focal-level events
 # Focals
-focal_df = pd.DataFrame(0, index=AL['Descriptor'],columns=sorted(sample_set)) # columns=sorted(segs['Sample'].unique()))
-#focal_df.insert(0, 'cohort', AL['cohort'].values)
-
+focal_df = pd.DataFrame(0, index=AL['Descriptor'],columns=sorted(sample_set)) 
+'''
+focal_df.insert(0, 'cohort', AL['cohort'].values)
+'''
 print('Focals')
 #for sample in focal_df.columns[1::]:
-i=1
+#i=1
 for sample in focal_df.columns:
-    if (i % 10) == 0:
-        print('\n',i,'.',end='')
-    print(sample, end=' ')
-    i += 1
+    #if (i % 10) == 0:
+    #    print('\n',i,'.',end='')
+    #print(sample, end=' ')
+    #i += 1
 
     seg1 = segs.loc[segs['Sample'] == sample]
 
@@ -240,16 +274,42 @@ for sample in focal_df.columns:
             focal_df.loc[peak, sample] = 1
 
 focal_df.index = focal_df.index.str.replace(':', '.')
-#focal_df = focal_df.loc[focal_df['cohort'].str.contains('DLBCL')]
-# end time
+'''
+focal_df = focal_df.loc[focal_df['cohort'].str.contains('DLBCL')]
+'''
+# 12. output results in GSM format
+scna_df = pd.concat([arm_del_df, arm_amp_df, focal_df])
+scna_df = scna_df.reset_index()
+scna_df = scna_df.rename(columns={"index":"classifier_name"}).copy()
+scna_df.classifier_name = scna_df.classifier_name.str.upper()
+
+# fix wonky focal region name 
+scna_df["classifier_name"] = scna_df["classifier_name"].str.replace( "19Q13.32_1.DEL","19Q13.32.DEL")   
+
+# sorted with DLBclass CNV region lables
+CNVS = """10Q23.31.DEL 11P.AMP 11Q.AMP 11Q23.3.AMP 12P.AMP 12P13.2.DEL 
+12Q.AMP 13Q.AMP 13Q14.2.DEL 13Q34.DEL 14Q32.31.DEL 15Q15.3.DEL 16Q12.1.DEL 
+17P.DEL 17Q24.3.AMP 17Q25.1.DEL 18P.AMP 18Q.AMP 18Q21.32.AMP 18Q22.2.AMP 
+18Q23.DEL 19P13.2.DEL 19P13.3.DEL 19Q.AMP 19Q13.32.DEL 19Q13.42.AMP 
+1P13.1.DEL 1P31.1.DEL 1P36.11.DEL 1P36.32.DEL 1Q.AMP 1Q23.3.AMP 1Q32.1.AMP 
+1Q42.12.DEL 21Q.AMP 2P16.1.AMP 2Q22.2.DEL 3P.AMP 3P21.31.DEL 3Q.AMP 3Q28.AMP 
+3Q28.DEL 4Q21.22.DEL 4Q35.1.DEL 5P.AMP 5Q.AMP 6P.AMP 6P21.1.AMP 6P21.33.DEL 
+6Q.DEL 6Q14.1.DEL 6Q21.DEL 7P.AMP 7Q.AMP 7Q22.1.AMP 8Q12.1.DEL 8Q24.22.AMP 
+9P21.3.DEL 9P24.1.AMP 9Q.AMP 9Q21.13.DEL"""
+CNV_list = CNVS.replace('\n', ' ').split()
+
+# enable other focal events to be included in the GSM
+core_df = scna_df[scna_df['classifier_name'].isin(CNV_list)].copy()
+other_df = scna_df[~scna_df['classifier_name'].isin(CNV_list)].copy()
+
+core_df = core_df.set_index('classifier_name').reindex(CNV_list).fillna(0).reset_index()
+other_df = other_df.sort_values(by='classifier_name')
+final_df = pd.concat([core_df, other_df], ignore_index=True)
+
+outfile = os.path.join(args.output_dir, f"{args.id}.{TODAY}.CNV.GSM.tsv")
+final_df.to_csv(outfile, sep='\t', index=False)
+
 end = time.time()
 print("Execution time :", (end-start), "sec")
-
-scna_df = pd.concat([arm_del_df, arm_amp_df, focal_df])
-scna_df.index = scna_df.index.str.upper()
-gsm = scna_df.reset_index().copy()
-gsm = gsm.rename(columns={"index":"classifier_name"}).copy()
-# GSM.index = GSM.index.str.upper()
-outfile = args.output_dir + args.id + '.' + TODAY + 'modified_thresholds.CNV.GSM.tsv'
+print('complete')
 print('output :', outfile)
-gsm.to_csv(outfile, sep='\t', index=False)
