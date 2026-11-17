@@ -1,7 +1,7 @@
 This repository contains de-identified and publicly shareable data, scripts, and figures used for the analysis of diffuse large B-cell lymphoma (DLBCL) samples from the POLARIX clinical trial.
 
 ## Data availability
-Sequencing data is available on the dbGAP portal (accession number phs004516.v1.p1) 
+Sequencing data is available on the dbGAP portal (accession number phs004516.v1.p1). 
 Processed data files included in this repository:
 - `Data/Polarix_all_407_Mutsig.sig_genes.tsv` --> List of significantly recurrent mutated genes.
 - `Data/GISTIC_all_lesions.conf_99.tsv` --> GISTIC 2.0 output for copy number alterations.
