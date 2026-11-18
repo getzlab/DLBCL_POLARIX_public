@@ -3,7 +3,7 @@ This repository contains de-identified and publicly shareable data, scripts, and
 ## Data availability
 Sequencing data is available on the dbGAP portal (accession number phs004516.v1.p1). 
 Processed data files included in this repository:
-- `Data/Polarix_all_407_Mutsig.sig_genes.tsv` --> List of significantly recurrent mutated genes.
+- `Data/Polarix_all_407_Mutsig.sig_genes.tsv` --> List of significant recurrently mutated genes.
 - `Data/GISTIC_all_lesions.conf_99.tsv` --> GISTIC 2.0 output for copy number alterations.
 - `Data/SVs_MYC_BCL2_BCL6_stick_plots.tsv`--> Structural variant annotations for MYC, BCL2, and BCL6.
 - `Data/polarix_all_407_focal41.22Feb2026.GSM.tsv`--> Gene sample matrix for DLBclass
